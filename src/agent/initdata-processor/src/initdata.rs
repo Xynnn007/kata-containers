@@ -38,7 +38,10 @@ fn is_initdata_device(path: &Path) -> Result<bool> {
 /// Locates the initdata device within /dev.
 pub fn locate_device(path: &Path, logger: &Logger) -> Result<Option<PathBuf>> {
     // On systems with udev, the device should be available under a by-id symlink.
-    let mut device_candidates = vec![INITDATA_PATH_BY_ID.into()];
+    let mut device_candidates = Vec::new();
+    if Path::new(INITDATA_PATH_BY_ID).try_exists()? {
+        device_candidates.push(INITDATA_PATH_BY_ID.into());
+    }
 
     let mut errors = Vec::new();
     // Otherwise, we iterate over all devices and try to find a matching candidate.

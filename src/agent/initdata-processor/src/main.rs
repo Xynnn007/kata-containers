@@ -131,7 +131,10 @@ impl InitDataProcessor {
         let initdata_device_opt = locate_device(&self.dev_path, &self.logger)?;
         let initdata_device = match initdata_device_opt {
             Some(device) => device,
-            None => return Ok(()),
+            None => {
+                info!(self.logger, "No initdata device, nothing to process");
+                return Ok(());
+            }
         };
         info!(
             self.logger,
