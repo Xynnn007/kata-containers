@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=All configured Kata extension images are mounted
+DefaultDependencies=no

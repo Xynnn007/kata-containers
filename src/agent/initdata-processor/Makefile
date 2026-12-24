@@ -7,7 +7,7 @@ PROJECT_COMPONENT = initdata-processor
 
 TARGET = $(PROJECT_COMPONENT)
 
-.PHONY: all build test clean install uninstall check fmt clippy
+.PHONY: all build test clean install install-services uninstall check fmt clippy
 
 ##VAR PREFIX=installation prefix (default: /usr)
 PREFIX ?= /usr
@@ -51,20 +51,24 @@ clippy:
 ##TARGET clean: clean build artifacts
 clean:
 	@echo "Cleaning build artifacts..."
-	cargo clean
+	cargo clean -p $(TARGET)
 
 ##TARGET install: install binary and systemd service
-install: build
+install: build install-services
 	@echo "Installing $(TARGET)..."
-	@install -D -m 755 ./target/release/$(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
-	@install -D -m 644 systemd-services/initdata-processor.service $(DESTDIR)$(SYSTEMD_DIR)/initdata-processor.service
+	@install -D -m 755 $(or $(CARGO_TARGET_DIR),../../../target)/release/$(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
 	@echo "Installation complete."
 	@echo "Binary installed to: $(DESTDIR)$(BINDIR)/$(TARGET)"
 	@echo "Systemd service installed to: $(DESTDIR)$(SYSTEMD_DIR)/initdata-processor.service"
+
+install-services:
+	@install -D -m 644 systemd-services/initdata-processor.service $(DESTDIR)$(SYSTEMD_DIR)/initdata-processor.service
+	@install -D -m 644 systemd-services/10-initdata.conf $(DESTDIR)$(SYSTEMD_DIR)/kata-agent.service.d/10-initdata.conf
 
 ##TARGET uninstall: remove installed files
 uninstall:
 	@echo "Uninstalling $(TARGET)..."
 	@rm -f $(DESTDIR)$(BINDIR)/$(TARGET)
 	@rm -f $(DESTDIR)$(SYSTEMD_DIR)/initdata-processor.service
+	@rm -f $(DESTDIR)$(SYSTEMD_DIR)/kata-agent.service.d/10-initdata.conf
 	@echo "Uninstallation complete."

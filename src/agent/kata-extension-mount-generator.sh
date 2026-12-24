@@ -16,7 +16,7 @@
 # systemd invokes generators with three directory arguments; $1 is the "normal"
 # output directory, which is where dependency symlinks belong.
 
-set -u
+set -eu
 
 normal_dir="${1:-/tmp}"
 unit="/usr/lib/systemd/system/kata-extension-mount@.service"
@@ -54,6 +54,9 @@ for param in ${cmdline}; do
 
 	mkdir -p "${wants_dir}"
 	ln -sf "${unit}" "${wants_dir}/kata-extension-mount@${name}.service"
+	# Group the configured mounts behind a common dependency.
+	mkdir -p "$normal_dir/kata-extension-mounts.target.d"
+	printf '[Unit]\nRequires=%s\nAfter=%s\n' "kata-extension-mount@$name.service" "kata-extension-mount@$name.service" > "$normal_dir/kata-extension-mounts.target.d/$name.conf"
 done
 
 exit 0
