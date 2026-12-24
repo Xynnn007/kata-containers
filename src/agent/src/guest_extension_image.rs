@@ -77,7 +77,9 @@ struct RawProcessSpec {
 
 #[derive(Debug, Deserialize, Clone)]
 struct OptionalArgs {
-    when: String,
+    when: Option<String>,
+    /// Optional file published by an extension, relative to /run/measured-cfg.
+    when_file: Option<String>,
     args: Vec<String>,
 }
 
@@ -341,7 +343,19 @@ fn build_launch_spec(
         args.push(substitute(a, ctx)?);
     }
     for group in &raw.optional_args {
-        let enabled = ctx.get(&group.when).map(|v| !v.is_empty()).unwrap_or(false);
+        let enabled = match (&group.when, &group.when_file) {
+            (Some(key), None) => ctx.get(key).is_some_and(|v| !v.is_empty()),
+            (None, Some(name))
+                if Path::new(name).file_name() == Some(std::ffi::OsStr::new(name)) =>
+            {
+                Path::new("/run/measured-cfg").join(name).try_exists()?
+            }
+            _ => {
+                return Err(anyhow!(
+                    "expected one context key or a single measured filename"
+                ))
+            }
+        };
         if enabled {
             for a in &group.args {
                 args.push(substitute(a, ctx)?);
@@ -716,6 +730,22 @@ env = { OCICRYPT_KEYPROVIDER_CONFIG = "${ocicrypt_config_path}" }
             .unwrap();
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].id, "attestation-agent");
+    }
+
+    #[test]
+    fn measured_file_predicate_rejects_ambiguous_or_escaping_paths() {
+        for condition in [
+            r#"when_file = "../outside""#,
+            r#"when_file = "/absolute""#,
+            r#"when_file = "a/b""#,
+            r#"when_file = "x", when = "initdata_toml_path""#,
+        ] {
+            let dir = tempdir().unwrap();
+            let manifest = COCO_MANIFEST.replace(r#"when = "initdata_toml_path""#, condition);
+            write_manifest(dir.path(), COCO_EXTENSION_NAME, &manifest);
+            let err = launch_plan_in_root(dir.path(), COCO_EXTENSION_NAME, 1, &ctx()).unwrap_err();
+            assert!(err.to_string().contains("single measured filename"));
+        }
     }
 
     #[test]
