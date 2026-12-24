@@ -10,7 +10,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use slog::{info, o, warn, Drain, Logger};
+use slog::{info, o, Drain, Logger};
 
 use crate::initdata::{locate_device, read_initdata};
 use kata_types::initdata::InitData;
@@ -51,46 +51,27 @@ impl InitDataProcessor {
             "Writing configuration files to: {:?}", self.config_path
         );
 
-        if std::fs::exists(&self.config_path)? {
-            std::fs::remove_dir_all(&self.config_path)?;
+        // Validate names before creating any files. The destination files
+        // do not exist yet, so canonicalizing their paths would fail.
+        for key in initdata.data().keys() {
+            anyhow::ensure!(
+                Path::new(key).file_name() == Some(std::ffi::OsStr::new(key))
+                    && key != "initdata.toml",
+                "invalid config key {key:?}"
+            );
         }
 
-        let initdata_dir = self.config_path.join("initdata");
-        let initdata_file = initdata_dir.with_extension("toml");
-
-        // Create the config_path.
-        std::fs::create_dir_all(&initdata_dir)
-            .context(format!("Failed to create config path: {:?}", initdata_dir))?;
-
-        // Set directory permissions.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for dir in [&self.config_path, &initdata_dir] {
-                let mut perms = std::fs::metadata(dir)?.permissions();
-                perms.set_mode(0o755);
-                std::fs::set_permissions(dir, perms)?;
-            }
-        }
+        std::fs::create_dir_all(&self.config_path)?;
+        let initdata_file = self.config_path.join("initdata.toml");
 
         self.write_file(&initdata_file, raw_initdata)
-            .context(format!(
-                "Failed to write initdata file {:?}",
-                initdata_file
-            ))?;
+            .context(format!("Failed to write initdata file {:?}", initdata_file))?;
 
         let mut written_files = 1;
 
         // Write each configuration item.
         for (key, value) in initdata.data() {
-            let file_path = self.config_path.join(key).canonicalize()?;
-
-            // Security check: Ensure file path is within the directory.
-            if !file_path.starts_with(&self.config_path) {
-                warn!(self.logger, "Skipping potentially dangerous key: {}", key);
-                continue;
-            }
-            // TODO(burgerdev): support subdirectories
+            let file_path = self.config_path.join(key);
 
             self.write_file(&file_path, value.as_bytes())
                 .context(format!("Failed to write config file for key: {}", key))?;
@@ -107,10 +88,9 @@ impl InitDataProcessor {
 
     fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let mut file = OpenOptions::new()
-            .create(true)
+            .create_new(true)
             .write(true)
-            .truncate(true)
-            .mode(0o444) // read-only for all users
+            .mode(0o400)
             .open(path)
             .context(format!("Failed to open file: {:?}", path))?;
 
@@ -207,4 +187,29 @@ fn main() -> Result<()> {
 
     // Execute the processing.
     processor.process().context("Initdata processing failed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publish_only_valid_files() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dest = tmp.path().join("configs");
+        let processor =
+            InitDataProcessor::new(Logger::root(slog::Discard, o!())).with_config_path(&dest);
+        for key in ["../escape", "/outside", "initdata.toml", ".", "a/b"] {
+            let mut data = InitData::new("sha384", "0.1.0");
+            data.insert_data(key, "invalid");
+            assert!(processor.write_config_files(b"raw", &data).is_err());
+            assert!(!dest.exists());
+        }
+        let mut data = InitData::new("sha384", "0.1.0");
+        data.insert_data("aa.toml", "value");
+        processor.write_config_files(b"raw", &data)?;
+        assert_eq!(std::fs::read(dest.join("aa.toml"))?, b"value");
+        assert_eq!(std::fs::read(dest.join("initdata.toml"))?, b"raw");
+        Ok(())
+    }
 }
