@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Start services supplied by Kata guest extensions
+DefaultDependencies=no
+Requires=initdata-processor.service
+After=initdata-processor.service
+Before=kata-agent.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kata-extension-services.sh
+RemainAfterExit=yes
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=90

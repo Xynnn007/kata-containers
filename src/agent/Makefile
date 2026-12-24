@@ -95,9 +95,9 @@ ifeq ($(INIT),no)
     # Target to be reached in systemd services
     UNIT_FILES += kata-containers.target
     # Template unit for mounting extension block devices (CoCo, GPU, etc.)
-    UNIT_FILES += kata-extension-mount@.service kata-extension-mounts.target
+    UNIT_FILES += kata-extension-mount@.service kata-extension-mounts.target kata-extension-services.service
     # Helper scripts for extension mount/umount
-    EXTENSION_SCRIPTS = kata-extension-mount.sh kata-extension-umount.sh
+    EXTENSION_SCRIPTS = kata-extension-mount.sh kata-extension-umount.sh kata-extension-services.sh
     # systemd generator that enables the mount template per extension declared
     # on the kernel command line, so new extensions need no rootfs build change
     EXTENSION_GENERATOR = kata-extension-mount-generator.sh

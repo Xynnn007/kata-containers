@@ -55,8 +55,9 @@ for param in ${cmdline}; do
 	mkdir -p "${wants_dir}"
 	ln -sf "${unit}" "${wants_dir}/kata-extension-mount@${name}.service"
 	# Group the configured mounts behind a common dependency.
-	mkdir -p "$normal_dir/kata-extension-mounts.target.d"
+	mkdir -p "$normal_dir/kata-extension-mounts.target.d" "$normal_dir/kata-agent.service.d"
 	printf '[Unit]\nRequires=%s\nAfter=%s\n' "kata-extension-mount@$name.service" "kata-extension-mount@$name.service" > "$normal_dir/kata-extension-mounts.target.d/$name.conf"
+	printf '[Unit]\nRequires=kata-extension-services.service\nAfter=kata-extension-services.service\n' > "$normal_dir/kata-agent.service.d/10-extensions.conf"
 done
 
 exit 0
