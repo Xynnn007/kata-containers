@@ -22,7 +22,6 @@ use anyhow::{anyhow, bail, Context, Result};
 use cfg_if::cfg_if;
 use clap::Parser;
 use const_format::concatcp;
-use initdata::{InitdataReturnValue, AA_CONFIG_PATH, CDH_CONFIG_PATH};
 use nix::fcntl::OFlag;
 use nix::sys::reboot::{reboot, RebootMode};
 use nix::sys::socket::{self, AddressFamily, SockFlag, SockType, VsockAddr};
@@ -44,7 +43,6 @@ mod console;
 mod device;
 mod features;
 mod guest_extension_image;
-mod initdata;
 mod linux_abi;
 mod metrics;
 mod mount;
@@ -97,6 +95,10 @@ cfg_if! {
 }
 
 const NAME: &str = "kata-agent";
+const AA_CONFIG_PATH: &str = "/run/measured-cfg/aa.toml";
+const CDH_CONFIG_PATH: &str = "/run/measured-cfg/cdh.toml";
+#[cfg(feature = "agent-policy")]
+const MEASURED_POLICY: &str = "/run/measured-cfg/policy.rego";
 
 const UNIX_SOCKET_PREFIX: &str = "unix://";
 
@@ -487,10 +489,25 @@ async fn start_sandbox(
     let (tx, rx) = tokio::sync::oneshot::channel();
     sandbox.lock().await.sender = Some(tx);
 
-    let initdata_return_value = initdata::initialize_initdata(logger).await?;
+    // The extension startup barrier has already published the configuration.
+    // Only an absent policy permits the configured default to stay in effect.
+    #[cfg(feature = "agent-policy")]
+    match tokio::fs::read_to_string(MEASURED_POLICY).await {
+        Ok(policy) => {
+            AGENT_POLICY
+                .lock()
+                .await
+                .set_policy(&policy)
+                .await
+                .context("apply measured agent policy")?;
+            info!(logger, "Applied measured agent policy");
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(err).context("read measured agent policy"),
+    }
 
     let gc_procs = config.guest_components_procs;
-    let launch_plan = build_coco_launch_plan(config, &initdata_return_value, gc_procs)?;
+    let launch_plan = build_coco_launch_plan(config, gc_procs)?;
     if !attestation_components_available(logger, &launch_plan) {
         warn!(
             logger,
@@ -498,20 +515,6 @@ async fn start_sandbox(
         );
     } else {
         init_attestation_components(logger, &launch_plan).await?;
-    }
-
-    // if policy is given via initdata, use it
-    #[cfg(feature = "agent-policy")]
-    if let Some(initdata_return_value) = initdata_return_value {
-        if let Some(policy) = &initdata_return_value._policy {
-            info!(logger, "using policy from initdata");
-            AGENT_POLICY
-                .lock()
-                .await
-                .set_policy(policy)
-                .await
-                .context("Failed to set policy from initdata")?;
-        }
     }
 
     let mut oma = None;
@@ -564,13 +567,7 @@ fn guest_components_max_level(procs: GuestComponentsProcs) -> u32 {
 // a brand new variable is the only case that needs touching the agent.
 fn build_substitution_ctx(
     config: &AgentConfig,
-    initdata_return_value: &Option<InitdataReturnValue>,
 ) -> Result<std::collections::HashMap<String, String>> {
-    let initdata_toml_path = if initdata_return_value.is_some() {
-        initdata::INITDATA_TOML_PATH.to_string()
-    } else {
-        String::new()
-    };
 
     let extension_root =
         guest_extension_image::extension_mount_root(guest_extension_image::COCO_EXTENSION_NAME)?;
@@ -595,7 +592,6 @@ fn build_substitution_ctx(
         "launch_process_timeout".to_string(),
         config.launch_process_timeout.as_secs().to_string(),
     );
-    ctx.insert("initdata_toml_path".to_string(), initdata_toml_path);
     ctx.insert(
         "extension_root".to_string(),
         extension_root.to_string_lossy().into_owned(),
@@ -622,20 +618,15 @@ fn build_substitution_ctx(
 // unaffected by the extension machinery.
 fn builtin_coco_plan(
     config: &AgentConfig,
-    initdata_return_value: &Option<InitdataReturnValue>,
     max_level: u32,
 ) -> Vec<guest_extension_image::LaunchSpec> {
     let mut plan = Vec::new();
 
     if max_level >= 1 {
-        let mut args = vec![
+        let args = vec![
             "--attestation_sock".to_string(),
             AA_ATTESTATION_URI.to_string(),
         ];
-        if initdata_return_value.is_some() {
-            args.push("--initdata-toml".to_string());
-            args.push(initdata::INITDATA_TOML_PATH.to_string());
-        }
         plan.push(guest_extension_image::LaunchSpec {
             id: "attestation-agent".to_string(),
             path: Path::new(AA_PATH).to_path_buf(),
@@ -684,18 +675,17 @@ fn builtin_coco_plan(
 // changes); otherwise the built-in legacy plan is used.
 fn build_coco_launch_plan(
     config: &AgentConfig,
-    initdata_return_value: &Option<InitdataReturnValue>,
     procs: GuestComponentsProcs,
 ) -> Result<Vec<guest_extension_image::LaunchSpec>> {
     let max_level = guest_components_max_level(procs);
-    let ctx = build_substitution_ctx(config, initdata_return_value)?;
+    let ctx = build_substitution_ctx(config)?;
     match guest_extension_image::launch_plan(
         guest_extension_image::COCO_EXTENSION_NAME,
         max_level,
         &ctx,
     )? {
         Some(plan) => Ok(plan),
-        None => Ok(builtin_coco_plan(config, initdata_return_value, max_level)),
+        None => Ok(builtin_coco_plan(config, max_level)),
     }
 }
 
