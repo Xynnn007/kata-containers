@@ -10,7 +10,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use slog::{info, o, Drain, Logger};
+use slog::{info, o, warn, Drain, Logger};
 
 use crate::initdata::{locate_device, read_initdata};
 use kata_types::initdata::InitData;
@@ -103,6 +103,34 @@ impl InitDataProcessor {
         Ok(())
     }
 
+    fn run_validator(&self, validator: &Path, content: &[u8]) -> Result<()> {
+        match std::fs::symlink_metadata(validator) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                warn!(self.logger, "initdata-validator missing, skipping external validation";
+                    "path" => ?validator);
+                return Ok(());
+            }
+            result => {
+                result.context("inspect initdata-validator")?;
+            }
+        }
+
+        let mut child = std::process::Command::new(validator)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .context("start initdata-validator")?;
+        let sent = child
+            .stdin
+            .take()
+            .context("validator stdin")?
+            .write_all(content);
+        let status = child.wait()?;
+        anyhow::ensure!(status.success(), "initdata-validator failed: {status}");
+        sent.context("send initdata to validator")?;
+        info!(self.logger, "initdata-validator succeeded");
+        Ok(())
+    }
+
     /// The complete workflow for processing initdata.
     pub fn process(&self) -> Result<()> {
         info!(self.logger, "Starting initdata processing");
@@ -137,7 +165,10 @@ impl InitDataProcessor {
             .validate()
             .context("structural initdata validation failed")?;
 
-        // TODO(burgerdev): 3. invoke the external initdata-validator.
+        self.run_validator(
+            Path::new("/run/kata-extensions/coco/usr/local/bin/initdata-validator"),
+            &initdata_content,
+        )?;
 
         // 4. Write config files.
         self.write_config_files(&initdata_content, &initdata)?;
@@ -192,6 +223,26 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_missing_validator_is_optional() -> Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir()?;
+        let processor = InitDataProcessor::new(Logger::root(slog::Discard, o!()));
+        let path = tmp.path().join("validator");
+        processor.run_validator(&path, b"raw")?;
+        std::fs::write(&path, b"not executable")?;
+        assert!(processor.run_validator(&path, b"raw").is_err());
+        symlink("missing", tmp.path().join("broken"))?;
+        assert!(processor
+            .run_validator(&tmp.path().join("broken"), b"raw")
+            .is_err());
+        assert!(processor
+            .run_validator(Path::new("/bin/false"), b"")
+            .is_err());
+        Ok(())
+    }
 
     #[test]
     fn publish_only_valid_files() -> Result<()> {
