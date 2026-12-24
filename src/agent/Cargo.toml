@@ -85,11 +85,6 @@ logging.workspace = true
 pathrs.workspace = true
 vsock-exporter.workspace = true
 
-# Initdata
-async-compression = { features = ["gzip", "tokio"], version = "0.4.22" }
-base64 = { workspace = true }
-sha2 = { workspace = true }
-
 container-device-interface.workspace = true
 
 rustix = { features = ["mount"], version = "0.38.44" }
@@ -110,5 +105,4 @@ lto = true
 [features]
 agent-policy = ["kata-agent-policy"]
 devicemapper = ["kata-types/devicemapper"]
-init-data = []
 seccomp = ["rustjail/seccomp"]
